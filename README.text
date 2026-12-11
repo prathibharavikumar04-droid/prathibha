@@ -1,0 +1,30 @@
+SkillSpring automatic internship fetcher — complete source bundle
+
+Files
+- index.html: GitHub Pages frontend; unlimited listings newest-first, skill matching with missing skills, search/location/stipend filters, save and status tracker.
+- schema.sql: Supabase database, unique source IDs, and public read-only policy.
+- supabase/functions/sync-internships/index.ts: scheduled importer; upserts duplicates, fetches all pages, and deactivates listings absent from a successful full source sync or past a supplied expiry date.
+- supabase/config.toml: disables JWT validation for this function because it uses a separate shared secret header.
+
+Setup
+1. Create a Supabase project and run schema.sql in its SQL Editor.
+2. Install Supabase CLI, run `supabase login` and `supabase link --project-ref YOUR_PROJECT_REF` in this folder.
+3. Create a long random sync secret and set backend secrets (never place the service-role key in HTML):
+   supabase secrets set SUPABASE_URL=https://YOUR_PROJECT.supabase.co SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVICE_ROLE_KEY SYNC_SECRET=YOUR_LONG_RANDOM_SECRET
+4. Deploy: `supabase functions deploy sync-internships`.
+5. In Supabase SQL Editor, enable the pg_cron and pg_net extensions. Add the project URL and sync secret to Vault (replace the values):
+   select vault.create_secret('https://YOUR_PROJECT.supabase.co','project_url');
+   select vault.create_secret('YOUR_LONG_RANDOM_SECRET','sync_secret');
+   Then schedule every six hours:
+   select cron.schedule('sync-internships-every-6-hours','0 */6 * * *',$$
+     select net.http_post(
+       url := (select decrypted_secret from vault.decrypted_secrets where name='project_url') || '/functions/v1/sync-internships',
+       headers := jsonb_build_object('Content-Type','application/json','x-sync-secret',(select decrypted_secret from vault.decrypted_secrets where name='sync_secret')),
+       body := '{}'::jsonb
+     );
+   $$);
+6. In index.html replace YOUR_PROJECT and YOUR_SUPABASE_ANON_KEY with the project URL and publishable anon key from Supabase Project Settings → API. RLS only permits public reading of active listings. Never put the service-role key or sync secret in the frontend.
+7. Replace the GitHub repository's index.html with this file and publish. The backend runs on Supabase, not GitHub Pages.
+
+Data/source limits
+The importer uses Arbeitnow's public Job Board API and the page links back to Arbeitnow as required by its terms. It is mostly Europe-focused; verify that its regional coverage meets your needs. The API may omit stipend, duration, required-skill tags, or explicit expiry dates; the page says “not listed” instead of making them up. Listings removed from the complete feed are marked inactive after a successful complete sync. If the feed pagination format changes or any page fails, the sync fails and does not deactivate old listings. Review provider terms before production use; API use is as-is and permission can be revoked.
